@@ -20,6 +20,24 @@ const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate
 const parseDay = key => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+// V1.0 basic stats. Data shape (RecordsOverview in ChJ6FlD4.js): latest.run is the
+// raw run object and carries headshots, killed, accuracy, avgKillTime and
+// overshootRatio when the run recorded them; latest.facts and the timeline row
+// stats are precomputed from the same run. A task tile's best is only
+// {value, unit} (seconds for a speed run, points for a score attack), so a
+// per-task headshot share has no data behind it yet and renders as "–" until the
+// caller passes a best run with headshots/killed. No run carries a reaction
+// time, so none is shown.
+const headshotShare = run => {
+  const hs = num(run?.headshots), killed = num(run?.killed);
+  if (hs === null || killed === null || killed <= 0) return null;
+  return (hs / killed * 100).toFixed(1);
+};
+const pct1 = v => {
+  const n = num(v);
+  return n === null ? null : n.toFixed(1);
+};
+
 const ICON = {
   play: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 1.2v9.6L10.5 6z"/></svg>',
   crown: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 4.5l3.6 3 2.9-5 2.9 5 3.6-3-1.3 8H2.8z"/></svg>',
@@ -51,7 +69,12 @@ function latestCard(d) {
     const diff = isTime ? mine - top : top - mine;
     gap = row.verdict?.kind === 'best' ? 'This is your best' : diff > 0 ? `${isTime ? `${diff.toFixed(2)} s` : `${fmt(diff)} pts`} short of your best` : 'Level with your best';
   }
-  const facts = (latest.facts ?? []).map(f => `<div><dt>${esc(f.label)}</dt><dd class="${f.died ? 'is-died' : ''}">${esc(f.value)}<small>${esc(f.unit)}</small></dd></div>`).join('');
+  const run = latest.run ?? {};
+  const share = headshotShare(run), overshoot = pct1(run.overshootRatio);
+  const facts = [...(latest.facts ?? []),
+    { label: 'Headshot share', value: share ?? '–', unit: share === null ? '' : '%' },
+    { label: 'Overshoot ratio', value: overshoot ?? '–', unit: overshoot === null ? '' : '%', note: 'Lower is better' },
+  ].map(f => `<div><dt>${esc(f.label)}</dt><dd class="${f.died ? 'is-died' : ''}">${esc(f.value)}<small>${esc(f.unit)}</small>${f.note ? `<small>${esc(f.note)}</small>` : ''}</dd></div>`).join('');
   return `<section class="hx-card hx-latest ${row.verdict?.kind === 'best' ? 'is-best' : ''}">
     <span class="hx-kicker">Latest run · ${esc(latest.when)}</span>
     <div class="hx-latest-head">
@@ -154,10 +177,11 @@ function taskCards(d) {
   if (!d.tiles.length) return '';
   const cards = [...d.tiles].sort((a, b) => b.lastAt - a.lastAt).map(t => {
     const trend = t.trend?.kind === 'need' ? `${plural(t.trend.need, 'more run')} for a trend` : t.trend?.text ?? '';
+    const share = headshotShare(t.best ?? {});
     const spark = t.spark?.path ? `<svg class="hx-spark" viewBox="0 0 116 34" preserveAspectRatio="none"><path d="${esc(t.spark.path)}"/>${t.spark.best ? `<circle cx="${t.spark.best.x}" cy="${t.spark.best.y}" r="3"/>` : ''}</svg>` : '<div class="hx-spark is-empty"></div>';
     return `<article class="hx-task ${t.recentPb ? 'is-hot' : ''}" data-task="${esc(t.code)}" tabindex="0">
       <div class="hx-tname"><b>${esc(t.name)}</b><small>${esc(t.sub)}</small></div>
-      <div class="hx-task-mid">${spark}<div class="hx-task-best"><small>${t.recentPb ? 'New best' : 'Best'}</small><b>${esc(t.best?.value ?? '—')}<em>${esc(t.best?.unit ?? '')}</em></b></div></div>
+      <div class="hx-task-mid">${spark}<div class="hx-task-best"><small>${t.recentPb ? 'New best' : 'Best'}</small><b>${esc(t.best?.value ?? '—')}<em>${esc(t.best?.unit ?? '')}</em></b><small>Headshot share: ${share === null ? '–' : `${share}%`}</small></div></div>
       <div class="hx-task-foot"><span>${plural(t.attempts, 'run')}</span><span class="is-${esc(t.trend?.kind ?? 'flat')}">${esc(trend)}</span></div>
       ${t.type ? `<button type="button" class="hx-task-play" data-play="${esc(t.code)}" aria-label="Play ${esc(t.name)}">${ICON.play}</button>` : ''}
     </article>`;
