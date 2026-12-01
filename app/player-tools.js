@@ -325,11 +325,11 @@
       }
       if (act === "cal-apply") {
         if (calHandler) { window.removeEventListener("mousemove", calHandler); calHandler = null; }
-        const dpi = parseFloat(field("dpi").value);
+        const val = parseFloat(field("val").value);
         const targetCm = parseFloat(output("cm").textContent);
-        if (!(targetCm > 0 && dpi > 0)) return;
-        const targetCounts = (targetCm / 2.54) * dpi;
-        const newSens = +Number(360 / (targetCounts * 0.07)).toFixed(3);
+        const measuredCm = parseFloat(output("cal-cm").textContent);
+        if (!(val > 0 && targetCm > 0 && measuredCm > 0)) return;
+        const newSens = +Number(val * measuredCm / targetCm).toFixed(3);
         if (!(newSens > 0)) return;
         field("val").value = String(newSens);
         setTrainerSens(newSens);
