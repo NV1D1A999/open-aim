@@ -691,6 +691,8 @@ function buildEditor() {
     h("button", { class: "btn ghost", onclick: leaveEditor, title: "Back to your drills" }, ic("back"), "Drills"),
     nameInput, undoBtn, redoBtn, h("div", { class: "grow" }), topState,
     h("button", { class: "btn", onclick: () => saveCurrent() }, "Save"),
+    h("button", { class: "btn", onclick: exportDrill }, "Export"),
+    h("button", { class: "btn", onclick: importDrill }, "Import"),
     h("button", { class: "btn primary", "data-coach": "play", onclick: () => saveCurrent(true) }, ic("play"), "Play")));
 
   const tool = (kind, move, iconName, cls, title, text) => {
@@ -810,6 +812,53 @@ async function saveCurrent(thenPlay = false) {
   if (thenPlay && dirty()) { toast('Saved. Your newer edits are still open; save them before playing.'); return false; }
   if (thenPlay) play(res.code);
   return true;
+}
+
+function exportDrill() {
+  if (!S.drill) { toast("No drill to export.", true); return; }
+  const text = JSON.stringify({ drill: S.drill }, null, 2);
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  const name = ((S.drill.name || "drill").replace(/[\\/:*?"<>|]/g, "").trim() || "drill") + ".json";
+  const a = h("a", { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+let drillImportInput = null;
+
+function importDrill() {
+  if (!drillImportInput) {
+    drillImportInput = h("input", {
+      type: "file", accept: ".json,application/json", style: "display: none",
+      onchange: (e) => importDrillFile(e.target.files && e.target.files[0]),
+    });
+    document.body.append(drillImportInput);
+  }
+  drillImportInput.click();
+}
+
+async function importDrillFile(file) {
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    const drill = parsed && parsed.drill ? parsed.drill : parsed;
+    if (!drill || typeof drill !== "object" || !Array.isArray(drill.items)) {
+      toast("That file isn't a drill: it needs a drill with items.", true);
+      return;
+    }
+    const copy = JSON.parse(JSON.stringify(drill));
+    delete copy.code;
+    const res = await saveDrill(copy, { quietOk: true });
+    if (!res) return;
+    await refreshDrills();
+    showLibrary({ fromEditor: true });
+  } catch (err) {
+    toast("Couldn't import: " + (err && err.message), true);
+  } finally {
+    if (drillImportInput) drillImportInput.value = "";
+  }
 }
 
 function play(code) {
