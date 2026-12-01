@@ -1,0 +1,36 @@
+name: Original build (unmodified)
+on:
+  workflow_dispatch:
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Show commit and LICENSE
+        run: |
+          git rev-parse HEAD
+          git log -1 --format="%H %ad %s"
+          if (Test-Path LICENSE) { Get-Content LICENSE } else { Write-Error "LICENSE missing"; exit 1 }
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install dependencies
+        working-directory: app
+        run: npm install
+      - name: Build (original, unmodified)
+        working-directory: app
+        run: npm run build
+      - name: List build output
+        run: |
+          Get-ChildItem -Recurse app/dist -ErrorAction SilentlyContinue | Select-Object FullName, Length | Format-Table -AutoSize
+          Get-ChildItem app -Recurse -Include *.exe -ErrorAction SilentlyContinue | Select-Object FullName, Length
+      - name: Upload build output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openvaim-original-build
+          path: |
+            app/dist/
+          if-no-files-found: warn
