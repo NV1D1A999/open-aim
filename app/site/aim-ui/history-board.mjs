@@ -4,9 +4,9 @@
 // whenever it changes. Clicks go back to the component through `actions`, so the task drawer,
 // delete dialog, play and paging work as before.
 //
-//   top:    latest run (wide) · this week as 7 day bars · month calendar
+//   top:    profile summary, then latest run (wide) · this week as 7 day bars · month calendar
 //   middle: run timeline, newest first, grouped by day
-//   bottom: your tasks
+//   bottom: your tasks, then a read-only hardware card
 
 const FEED_STEP = 10;
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -53,6 +53,47 @@ function chip(v) {
   if (v.kind === 'dnf') return `<span class="hx-chip is-dnf" title="${esc(v.text)}">Unfinished</span>`;
   const arrow = v.kind === 'up' ? '▲ ' : v.kind === 'down' ? '▼ ' : '';
   return `<span class="hx-chip is-${esc(v.kind)}" title="${esc(v.title ?? v.text)}">${arrow}${esc(v.text ?? '')}</span>`;
+}
+
+// ---------------------------------------------------------------- profile summary
+//
+// Computed from the data render() already receives (see render() below):
+// d.rows is the loaded runs flattened from d.days, d.week is this week's
+// {runs, pbs, days}, and d.dayMap maps a day key ('YYYY-MM-DD') to that
+// day's {runs, pbs}. No username, level or XP is shown: there is no data
+// source for them here. When d.hasMore is true the loaded runs are only a
+// page of the history, so the count is labelled 'Runs loaded', not a total.
+
+function streakDays(d) {
+  if (!d.dayMap || !d.today) return null;
+  const today = d.dayMap.get(d.today);
+  if (!today || !(today.runs > 0)) return null;
+  let streak = 0;
+  const day = parseDay(d.today);
+  while (true) {
+    const info = d.dayMap.get(dayKey(day));
+    if (!info || !(info.runs > 0)) break;
+    streak += 1;
+    day.setDate(day.getDate() - 1);
+  }
+  return streak;
+}
+
+function profileCard(d) {
+  const w = d.week ?? { runs: 0, pbs: 0, days: 0 };
+  const total = Array.isArray(d.rows) ? d.rows.length : 0;
+  const streak = streakDays(d);
+  const runsLabel = d.hasMore ? 'Runs loaded' : 'Total runs';
+  return `<section class="hx-card hx-profile">
+    <span class="hx-kicker">Profile</span>
+    <dl class="hx-facts">
+      <div><dt>${esc(runsLabel)}</dt><dd>${fmt(total)}</dd></div>
+      <div><dt>Personal bests · this week</dt><dd class="hx-gold">${w.pbs ?? 0}</dd></div>
+      <div><dt>Days trained · this week</dt><dd>${w.days ?? 0}<small>/7</small></dd></div>
+      <div><dt>Day streak</dt><dd>${streak === null ? '–' : streak}<small>${streak === null ? '' : streak === 1 ? ' day' : ' days'}</small></dd></div>
+    </dl>
+    ${d.hasMore ? '<p class="hx-week-note"><span>Runs shown cover the loaded runs only — older runs are not counted yet.</span></p>' : ''}
+  </section>`;
 }
 
 // ---------------------------------------------------------------- top row
@@ -189,6 +230,63 @@ function taskCards(d) {
   return `<section class="hx-tasks-sec"><header class="hx-sec"><h3>Your tasks</h3><span class="hx-kicker">${plural(d.tiles.length, 'task')} · select one for all its records</span></header><div class="hx-tasks">${cards}</div></section>`;
 }
 
+// ---------------------------------------------------------------- hardware (read-only)
+//
+// Detected live in the browser with a throwaway canvas: the WebGL renderer
+// string (full value, never truncated), navigator.hardwareConcurrency,
+// navigator.deviceMemory and the screen size / devicePixelRatio. The
+// suggested preset is an estimate from keywords in the GPU string only —
+// it never changes a quality setting, never calls setPotato and never
+// writes to localStorage.
+
+function gpuRenderer() {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    if (!gl) return '–';
+    let renderer = null;
+    try {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) renderer = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+    } catch { /* fall through to gl.RENDERER */ }
+    if (!renderer) {
+      try { renderer = gl.getParameter(gl.RENDERER); } catch { /* no renderer string */ }
+    }
+    try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* already gone */ }
+    return renderer ? String(renderer) : '–';
+  } catch {
+    return '–';
+  }
+}
+
+function suggestedPreset(gpu) {
+  const g = String(gpu ?? '').toUpperCase();
+  if (g.includes('INTEL') && (g.includes('UHD') || g.includes('IRIS'))) return 'Performance';
+  if (g.includes('RTX') || g.includes('RX')) return 'Quality';
+  return 'Balanced';
+}
+
+function hardwareCard() {
+  const gpu = gpuRenderer();
+  const nav = globalThis.navigator ?? {};
+  const cores = Number.isFinite(nav.hardwareConcurrency) ? nav.hardwareConcurrency : null;
+  const memory = Number.isFinite(nav.deviceMemory) ? nav.deviceMemory : null;
+  const scr = globalThis.screen ?? {};
+  const screenSize = scr.width && scr.height ? `${scr.width} × ${scr.height}` : null;
+  const dpr = Number.isFinite(globalThis.devicePixelRatio) ? globalThis.devicePixelRatio : null;
+  const preset = suggestedPreset(gpu);
+  return `<section class="hx-card hx-hardware">
+    <span class="hx-kicker">Hardware · read-only</span>
+    <p class="hx-week-note" style="word-break:break-word">GPU: <span>${esc(gpu)}</span></p>
+    <dl class="hx-facts">
+      <div><dt>CPU cores</dt><dd>${cores === null ? '–' : cores}</dd></div>
+      <div><dt>Memory</dt><dd>${memory === null ? '–' : memory}<small>${memory === null ? '' : ' GB'}</small></dd></div>
+      <div><dt>Screen</dt><dd>${screenSize === null ? '–' : screenSize}<small>${dpr === null ? '' : ` @ ${dpr}x`}</small></dd></div>
+    </dl>
+    <p class="hx-week-note">Suggested preset (estimate): <b>${preset}</b> — estimate only, based on the GPU name. No quality setting was changed.</p>
+  </section>`;
+}
+
 // ---------------------------------------------------------------- render + events
 
 const states = new WeakMap();
@@ -225,9 +323,11 @@ function bind(el, st) {
 function draw(el, st) {
   const d = { ...st.data, activeId: st.activeId };
   el.innerHTML = `<div class="hx ${st.drawn ? '' : 'is-entering'}">
+    ${profileCard(d)}
     <div class="hx-top">${latestCard(d)}${weekCard(d)}${calendarCard(d, st.month)}</div>
     ${timeline(d, st.shown)}
     ${taskCards(d)}
+    ${hardwareCard()}
   </div>`;
   st.drawn = true;
 }
