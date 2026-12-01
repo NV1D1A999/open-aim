@@ -142,6 +142,23 @@
     { id: "destiny2", name: "Destiny 2", yaw: 0.0066 },
   ];
   const DPI_KEY = "es-mouse-dpi";
+  const PROFILES_KEY = "aim-sens-profiles-v1";
+  const MAX_PROFILES = 5;
+  const t = (en, zh) => (window.__aimLang && window.__aimLang.code === "zh" ? zh : en);
+  function loadProfiles() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(PROFILES_KEY) || "[]");
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((profile) => profile && Number(profile.dpi) > 0 && Number(profile.sens) > 0);
+    } catch { return []; }
+  }
+  function saveProfiles(list) {
+    try { localStorage.setItem(PROFILES_KEY, JSON.stringify((Array.isArray(list) ? list : []).slice(0, MAX_PROFILES))); } catch {}
+  }
+  function profileCm360(profile) {
+    const counts360 = 360 / (profile.sens * 0.07);
+    return counts360 / profile.dpi * 2.54;
+  }
 
   function trainerSensInput() {
     return document.querySelector(".hall-sens input");
@@ -181,6 +198,22 @@
         <div><span>cm / 360°</span><b data-o="cm">–</b></div>
         <div><span>inches / 360°</span><b data-o="in">–</b></div>
       </div>
+      <h3>${t("Sensitivity profiles", "灵敏度方案")}</h3>
+      <div class="es-sens-grid">
+        <label>Profile name<input type="text" data-f="profile-name" maxlength="24" placeholder="e.g. Main"></label>
+      </div>
+      <div class="es-tool-actions"><button type="button" class="es-tool-primary" data-act="save-profile">${t("Save current as profile", "保存当前为方案")}</button></div>
+      <p class="es-tool-note">Up to 5 profiles. A profile saves mouse DPI and VALORANT sensitivity.</p>
+      <div class="es-tool-list es-sens-profiles"></div>
+      <h3>${t("360° calibration", "360° 校准")}</h3>
+      <p class="es-tool-note">In a training scene, turn right until you face the same spot again, then press Done. This measures your actual cm/360.</p>
+      <div class="es-tool-actions"><button type="button" class="es-tool-primary" data-act="cal-start">${t("Start calibration", "开始校准")}</button><button type="button" class="es-tool-primary" data-act="cal-done" disabled>${t("Done — I turned 360°", "完成——已转满一圈")}</button></div>
+      <p class="es-tool-note" data-o="cal-status"></p>
+      <div class="es-sens-stats">
+        <div><span>Measured cm / 360°</span><b data-o="cal-cm">–</b></div>
+        <div><span>Measured counts / 360°</span><b data-o="cal-counts">–</b></div>
+      </div>
+      <div class="es-tool-actions"><button type="button" class="es-tool-primary" data-act="cal-apply" disabled>${t("Set sensitivity to match target cm/360", "按目标 cm/360 设置灵敏度")}</button></div>
       <h3>Convert from another game</h3>
       <div class="es-sens-grid">
         <label>Game<select data-f="game">${GAMES.filter((game) => game.id !== "valorant").map((game) => `<option value="${game.id}">${game.name}</option>`).join("")}</select></label>
@@ -194,6 +227,8 @@
     const field = (name) => body.querySelector(`[data-f="${name}"]`);
     const output = (name) => body.querySelector(`[data-o="${name}"]`);
     const status = body.querySelector(".es-tool-status");
+    let calTotal = 0;
+    let calHandler = null;
 
     function updateResults() {
       const mouseDpi = parseFloat(field("dpi").value);
@@ -217,6 +252,95 @@
     body.addEventListener("click", (event) => {
       const button = event.target.closest("button[data-act]");
       if (!button) return;
+      const act = button.dataset.act;
+      if (act === "save-profile") {
+        const dpi = parseFloat(field("dpi").value);
+        const sens = parseFloat(field("val").value);
+        const name = (field("profile-name").value || "").trim();
+        if (!(dpi > 0 && sens > 0)) { status.textContent = "Enter a DPI and VALORANT sensitivity above 0 first."; status.classList.add("is-bad"); return; }
+        if (!name) { status.textContent = "Enter a profile name first."; status.classList.add("is-bad"); return; }
+        const profiles = loadProfiles();
+        const existing = profiles.findIndex((profile) => profile.name === name);
+        if (existing >= 0) profiles[existing] = { name, dpi, sens };
+        else if (profiles.length < MAX_PROFILES) profiles.push({ name, dpi, sens });
+        else { status.textContent = "You already have 5 profiles. Delete one first."; status.classList.add("is-bad"); return; }
+        saveProfiles(profiles);
+        field("profile-name").value = "";
+        status.textContent = "Profile saved.";
+        status.classList.remove("is-bad");
+        renderProfiles();
+        return;
+      }
+      if (act === "load-profile" || act === "delete-profile") {
+        const name = button.dataset.name || "";
+        const profiles = loadProfiles();
+        if (act === "delete-profile") {
+          saveProfiles(profiles.filter((profile) => profile.name !== name));
+          renderProfiles();
+          return;
+        }
+        const profile = profiles.find((item) => item.name === name);
+        if (!profile) return;
+        const rounded = +Number(profile.sens).toFixed(3);
+        field("dpi").value = String(profile.dpi);
+        field("val").value = String(profile.sens);
+        setTrainerSens(rounded);
+        updateResults();
+        return;
+      }
+      if (act === "cal-start") {
+        calTotal = 0;
+        if (calHandler) window.removeEventListener("mousemove", calHandler);
+        calHandler = (ev) => { calTotal += ev.movementX || 0; };
+        window.addEventListener("mousemove", calHandler);
+        button.disabled = true;
+        const doneBtn = body.querySelector('[data-act="cal-done"]');
+        if (doneBtn) doneBtn.disabled = false;
+        const applyBtn = body.querySelector('[data-act="cal-apply"]');
+        if (applyBtn) applyBtn.disabled = true;
+        output("cal-status").textContent = t("Calibrating… Turn right until you face the same spot again.", "校准中……向右转，直到再次面向同一位置。");
+        return;
+      }
+      if (act === "cal-done") {
+        if (calHandler) { window.removeEventListener("mousemove", calHandler); calHandler = null; }
+        const startBtn = body.querySelector('[data-act="cal-start"]');
+        if (startBtn) startBtn.disabled = false;
+        button.disabled = true;
+        const dpi = parseFloat(field("dpi").value);
+        if (Math.abs(calTotal) === 0) {
+          output("cal-status").textContent = t("Please enter a training scene and calibrate again.", "请进入训练场景再校准");
+          return;
+        }
+        const counts = Math.abs(calTotal);
+        const cm = dpi > 0 ? counts / dpi * 2.54 : 0;
+        output("cal-cm").textContent = cm > 0 ? cm.toFixed(2) : "–";
+        output("cal-counts").textContent = String(counts);
+        const val = parseFloat(field("val").value);
+        const theoryCm = val > 0 && dpi > 0 ? 360 / (val * 0.07) / dpi * 2.54 : 0;
+        const diff = theoryCm ? (cm - theoryCm) / theoryCm * 100 : 0;
+        output("cal-status").textContent = theoryCm ? `Measured ${cm.toFixed(2)} cm/360, ${diff >= 0 ? "+" : ""}${diff.toFixed(1)}% vs theory (${theoryCm.toFixed(2)} cm/360).` : `Measured ${cm.toFixed(2)} cm/360.`;
+        const applyBtn = body.querySelector('[data-act="cal-apply"]');
+        if (applyBtn) applyBtn.disabled = false;
+        return;
+      }
+      if (act === "cal-apply") {
+        if (calHandler) { window.removeEventListener("mousemove", calHandler); calHandler = null; }
+        const dpi = parseFloat(field("dpi").value);
+        const targetCm = parseFloat(output("cm").textContent);
+        if (!(targetCm > 0 && dpi > 0)) return;
+        const targetCounts = (targetCm / 2.54) * dpi;
+        const newSens = +Number(360 / (targetCounts * 0.07)).toFixed(3);
+        if (!(newSens > 0)) return;
+        field("val").value = String(newSens);
+        setTrainerSens(newSens);
+        updateResults();
+        const startBtn = body.querySelector('[data-act="cal-start"]');
+        if (startBtn) startBtn.disabled = false;
+        const doneBtn = body.querySelector('[data-act="cal-done"]');
+        if (doneBtn) doneBtn.disabled = true;
+        button.disabled = true;
+        return;
+      }
       const value = button.dataset.act === "use-conv" ? parseFloat(output("conv").textContent) : parseFloat(field("val").value);
       if (!(value > 0)) { status.textContent = "Enter a sensitivity first."; status.classList.add("is-bad"); return; }
       const rounded = +value.toFixed(3);
@@ -230,7 +354,15 @@
         status.classList.add("is-bad");
       }
     });
+    function renderProfiles() {
+      const list = body.querySelector(".es-sens-profiles");
+      if (!list) return;
+      const profiles = loadProfiles();
+      if (!profiles.length) { list.innerHTML = `<p class="es-tool-note">No profiles yet.</p>`; return; }
+      list.innerHTML = profiles.map((profile) => `<div class="es-tool-row"><div><b>${escapeHtml(profile.name)}</b><span>${profile.dpi} DPI · ${Number(profile.sens).toFixed(3)} · ${profileCm360(profile).toFixed(2)} cm/360</span></div><button type="button" data-act="load-profile" data-name="${escapeHtml(profile.name)}">Load</button><button type="button" data-act="delete-profile" data-name="${escapeHtml(profile.name)}">Delete</button></div>`).join("");
+    }
     updateResults();
+    renderProfiles();
   }
 
   window.__aimTools = { openBackups, openSens, close: closePanel };
